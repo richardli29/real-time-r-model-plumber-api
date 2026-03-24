@@ -52,12 +52,41 @@ The API runs on the **driver node** of a classic all-purpose cluster. External c
 - Python 3.8+ (for the deployment script)
 - `curl` (for testing)
 
+## Configuration
+
+Before running anything, identify the following values for your environment:
+
+| Variable | Where to find it | Example |
+|----------|-------------------|---------|
+| `WORKSPACE_URL` | Your Databricks workspace URL (browser address bar) | `https://adb-1234567890.12.azuredatabricks.net` |
+| `CLUSTER_ID` | Cluster detail page URL, or `databricks clusters list` | `0324-133145-u1r04kxs` |
+| `ORG_ID` | The number after `/o/` in any workspace URL | `7474654706714892` |
+| `PROFILE` | The name you chose when running `databricks auth login` | `my-profile` |
+| `YOUR_EMAIL` | Your Databricks login email (for workspace notebook paths) | `user@example.com` |
+| `PORT` | Port for the Plumber API (default `8080`, change if port is in use) | `8080` |
+
+These values are used across the scripts:
+
+- **`run_on_cluster.py`** -- accepts `--workspace`, `--cluster`, `--profile`, `--port` as CLI arguments (or reads from `DATABRICKS_WORKSPACE`, `DATABRICKS_CLUSTER_ID`, `DATABRICKS_PROFILE`, `API_PORT` environment variables)
+- **`test_api.sh`** -- accepts positional arguments: `<workspace_url> <org_id> <cluster_id> [port] [profile]` (or reads from `DATABRICKS_WORKSPACE`, `ORG_ID`, `CLUSTER_ID`, `API_PORT`, `DATABRICKS_PROFILE` environment variables)
+- **Notebook paths** (`02_train_and_log_models.r`, `03_serve_plumber_api.r`) -- auto-detect the current user at runtime, no manual edits needed
+
+You can set these once in your shell to avoid repeating them:
+
+```bash
+export DATABRICKS_WORKSPACE="https://your-workspace.cloud.databricks.com"
+export DATABRICKS_CLUSTER_ID="your-cluster-id"
+export DATABRICKS_PROFILE="my-profile"
+export ORG_ID="your-org-id"
+export API_PORT="8080"
+```
+
 ## Quick Start
 
 ### 1. Authenticate with Databricks CLI
 
 ```bash
-databricks auth login --host https://YOUR-WORKSPACE.cloud.databricks.com --profile my-profile
+databricks auth login --host $DATABRICKS_WORKSPACE --profile $DATABRICKS_PROFILE
 ```
 
 ### 2. Create a Classic Cluster
@@ -76,21 +105,22 @@ Optionally, attach `init_install_packages.sh` as a cluster-scoped init script to
 Import the three `.r` files as Databricks notebooks (format: SOURCE, language: R):
 
 ```bash
-WORKSPACE_PATH="/Users/YOUR_EMAIL/hmrc-avm-demo"
+YOUR_EMAIL="user@example.com"  # <-- replace with your Databricks login email
+WORKSPACE_PATH="/Users/${YOUR_EMAIL}/hmrc-avm-demo"
 
-databricks workspace mkdirs "$WORKSPACE_PATH" --profile my-profile
+databricks workspace mkdirs "$WORKSPACE_PATH" --profile $DATABRICKS_PROFILE
 
 databricks workspace import "$WORKSPACE_PATH/01_generate_data" \
   --format SOURCE --language R --overwrite \
-  --file 01_generate_data.r --profile my-profile
+  --file 01_generate_data.r --profile $DATABRICKS_PROFILE
 
 databricks workspace import "$WORKSPACE_PATH/02_train_and_log_models" \
   --format SOURCE --language R --overwrite \
-  --file 02_train_and_log_models.r --profile my-profile
+  --file 02_train_and_log_models.r --profile $DATABRICKS_PROFILE
 
 databricks workspace import "$WORKSPACE_PATH/03_serve_plumber_api" \
   --format SOURCE --language R --overwrite \
-  --file 03_serve_plumber_api.r --profile my-profile
+  --file 03_serve_plumber_api.r --profile $DATABRICKS_PROFILE
 ```
 
 Then attach all three notebooks to your cluster and run them in order:
@@ -105,10 +135,10 @@ The `run_on_cluster.py` script handles everything in one command -- installs dep
 
 ```bash
 python3 run_on_cluster.py \
-  --workspace https://YOUR-WORKSPACE.cloud.databricks.com \
-  --cluster YOUR-CLUSTER-ID \
-  --profile my-profile \
-  --port 8080
+  --workspace $DATABRICKS_WORKSPACE \
+  --cluster $DATABRICKS_CLUSTER_ID \
+  --profile $DATABRICKS_PROFILE \
+  --port $API_PORT
 ```
 
 > **Note:** The automated script trains models directly in the R session rather than loading from MLflow. For production use, the notebook-based approach with MLflow tracking is recommended.
@@ -118,30 +148,25 @@ python3 run_on_cluster.py \
 The API is accessible at:
 
 ```
-https://YOUR-WORKSPACE.cloud.databricks.com/driver-proxy-api/o/ORG_ID/CLUSTER_ID/PORT/
+${DATABRICKS_WORKSPACE}/driver-proxy-api/o/${ORG_ID}/${DATABRICKS_CLUSTER_ID}/${API_PORT}/
 ```
 
-To find your **ORG_ID**: look at any Databricks workspace URL -- the number after `/o/` is your org ID.
+To find your **ORG_ID**: open any page in your Databricks workspace and look at the URL -- the number after `/o/` is your org ID (e.g., in `https://...azuredatabricks.net/?o=1234567890`, the org ID is `1234567890`).
 
-To find your **CLUSTER_ID**: check the cluster detail page URL or run `databricks clusters list`.
+To find your **CLUSTER_ID**: open the cluster detail page -- the ID is in the URL, or run `databricks clusters list --profile $DATABRICKS_PROFILE`.
 
 ### 5. Test the API
 
 ```bash
-bash test_api.sh \
-  https://YOUR-WORKSPACE.cloud.databricks.com \
-  YOUR_ORG_ID \
-  YOUR_CLUSTER_ID \
-  8080 \
-  my-profile
+bash test_api.sh $DATABRICKS_WORKSPACE $ORG_ID $DATABRICKS_CLUSTER_ID $API_PORT $DATABRICKS_PROFILE
 ```
 
 Or test individual endpoints with curl:
 
 ```bash
 # Get a token
-TOKEN=$(databricks auth token --profile my-profile -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
-BASE=https://YOUR-WORKSPACE.cloud.databricks.com/driver-proxy-api/o/ORG_ID/CLUSTER_ID/8080
+TOKEN=$(databricks auth token --profile $DATABRICKS_PROFILE -o json | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+BASE=${DATABRICKS_WORKSPACE}/driver-proxy-api/o/${ORG_ID}/${DATABRICKS_CLUSTER_ID}/${API_PORT}
 
 # Health check
 curl -s "$BASE/health" -H "Authorization: Bearer $TOKEN" | python3 -m json.tool
